@@ -68,6 +68,10 @@ jobs:
         run: |
           npx expo prebuild --platform android --clean
           printf "\nandroid.kotlinVersion=1.9.25\n" >> android/gradle.properties
+          printf "reactNativeArchitectures=arm64-v8a\n" >> android/gradle.properties
+          printf "android.enableMinifyInReleaseBuilds=true\n" >> android/gradle.properties
+          printf "android.enableShrinkResourcesInReleaseBuilds=true\n" >> android/gradle.properties
+          
 
       - name: Build Release APK
         working-directory: android
