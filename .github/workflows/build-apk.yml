@@ -61,6 +61,41 @@ jobs:
           npx expo install expo-asset
           npx expo install --fix
 
+      - name: Ensure minimalist app icon exists
+        run: |
+          if [ ! -f assets/icon.png ]; then
+            mkdir -p assets
+            python3 - << 'EOF'
+          import zlib, struct, math
+          w, h = 512, 512
+          rows = []
+          for y in range(h):
+              row = bytearray([0])
+              for x in range(w):
+                  dx, dy = abs(x - 256), abs(y - 272)
+                  in_body = (dx <= 148 and dy <= 108 and (dx <= 112 or dy <= 72 or math.hypot(dx - 112, dy - 72) <= 36))
+                  bx, by = abs(x - 256), abs(y - 156)
+                  in_bump = (bx <= 64 and by <= 22 and (bx <= 52 or by <= 10 or math.hypot(bx - 52, by - 10) <= 12))
+                  r_lens = math.hypot(x - 256, y - 274)
+                  r_dot = math.hypot(x - 148, y - 204)
+                  if r_lens <= 48 or (60 < r_lens <= 76):
+                      c = (9, 9, 11)
+                  elif r_dot <= 13:
+                      c = (250, 204, 21)
+                  elif in_body or in_bump:
+                      c = (255, 255, 255)
+                  else:
+                      c = (9, 9, 11)
+                  row.extend(c)
+              rows.append(bytes(row))
+          raw = b''.join(rows)
+          def chunk(t, d):
+              return struct.pack('!I', len(d)) + t + d + struct.pack('!I', zlib.crc32(t + d) & 0xffffffff)
+          png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('!IIBBBBB', w, h, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b'')
+          open('assets/icon.png', 'wb').write(png)
+          EOF
+          fi
+
       - name: Generate native Android project
         run: |
           npx expo prebuild --platform android --clean
@@ -68,7 +103,6 @@ jobs:
           printf "reactNativeArchitectures=arm64-v8a\n" >> android/gradle.properties
           printf "android.enableMinifyInReleaseBuilds=true\n" >> android/gradle.properties
           printf "android.enableShrinkResourcesInReleaseBuilds=true\n" >> android/gradle.properties
-          
 
       - name: Build Release APK
         working-directory: android
