@@ -1,0 +1,33 @@
+{
+  "expo": {
+    "name": "Kamera App",
+    "slug": "kamera-app",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "android": {
+      "package": "com.kamera.app",
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.READ_MEDIA_IMAGES"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Izinkan aplikasi mengakses kamera untuk mengambil foto."
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Izinkan aplikasi mengakses galeri.",
+          "savePhotosPermission": "Izinkan aplikasi menyimpan foto ke galeri."
+        }
+      ]
+    ]
+  }
+}
