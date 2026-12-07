@@ -59,10 +59,15 @@ jobs:
           EOF
 
       - name: Install dependencies
-        run: npm install
+        run: |
+          npm install
+          npx expo install expo-asset
+          npx expo install --fix
 
       - name: Generate native Android project
-        run: npx expo prebuild --platform android --clean
+        run: |
+          npx expo prebuild --platform android --clean
+          printf "\nandroid.kotlinVersion=1.9.25\n" >> android/gradle.properties
 
       - name: Build Release APK
         working-directory: android
