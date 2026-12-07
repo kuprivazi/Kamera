@@ -25,7 +25,8 @@ import { captureRef } from 'react-native-view-shot';
 import { StatusBar } from 'expo-status-bar';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
-const SLIDER_HEIGHT = 128;
+const SLIDER_HEIGHT = 168;
+const DRAG_SENSITIVITY = 230;
 const SETTINGS_KEY = '@kamera_settings_v1';
 
 const toTitleCase = (str) => {
@@ -101,9 +102,17 @@ const formatMinimalLocation = (geo) => {
   return result || toTitleCase(geo.city || geo.subregion || '');
 };
 
+// Kurva non-linear agar rentang 1.0x - 3.0x sangat halus dan bertahap
+const sliderToCameraZoom = (sliderPos) => {
+  const clamped = Math.min(1, Math.max(0, sliderPos));
+  return Math.pow(clamped, 1.85);
+};
+
 export default function App() {
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
-  const [mediaPermission, requestMediaPermission] = MediaLibrary.usePermissions();
+  const [mediaPermission, requestMediaPermission] = MediaLibrary.usePermissions({
+    writeOnly: true,
+  });
 
   // Kontrol kamera utama
   const [facing, setFacing] = useState('back');
@@ -111,14 +120,15 @@ export default function App() {
   const [aspectRatio, setAspectRatio] = useState('4:3');
   const [timerSeconds, setTimerSeconds] = useState(0);
   const [countdown, setCountdown] = useState(null);
-  const [zoom, setZoom] = useState(0);
-  const [autofocus, setAutofocus] = useState('on');
+  const [isCameraReady, setIsCameraReady] = useState(false);
+
+  // Posisi visual slider (0.0 - 1.0) & nilai zoom kamera (0.0 - 1.0)
+  const [sliderPos, setSliderPos] = useState(0);
   const [focusPoint, setFocusPoint] = useState(null);
 
   // Pengaturan kamera & watermark
   const [settingsVisible, setSettingsVisible] = useState(false);
   const [showGrid, setShowGrid] = useState(true);
-  const [mirrorFront, setMirrorFront] = useState(true);
   const [highQuality, setHighQuality] = useState(true);
   const [enableNameWatermark, setEnableNameWatermark] = useState(false);
   const [customName, setCustomName] = useState('');
@@ -130,15 +140,20 @@ export default function App() {
   const [photoData, setPhotoData] = useState(null);
   const [lastSavedUri, setLastSavedUri] = useState(null);
   const [galleryPreviewUri, setGalleryPreviewUri] = useState(null);
+  const [isCapturing, setIsCapturing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
   const cameraRef = useRef(null);
   const watermarkShotRef = useRef(null);
-  const startZoomRef = useRef(0);
-  const focusTimeoutRef = useRef(null);
+  const currentSliderRef = useRef(0);
+  const startSliderRef = useRef(0);
+  const rafRef = useRef(null);
   const countdownIntervalRef = useRef(null);
 
-  // Muat pengaturan tersimpan
+  useEffect(() => {
+    currentSliderRef.current = sliderPos;
+  }, [sliderPos]);
+
   useEffect(() => {
     (async () => {
       try {
@@ -146,7 +161,6 @@ export default function App() {
         if (saved) {
           const parsed = JSON.parse(saved);
           if (typeof parsed.showGrid === 'boolean') setShowGrid(parsed.showGrid);
-          if (typeof parsed.mirrorFront === 'boolean') setMirrorFront(parsed.mirrorFront);
           if (typeof parsed.highQuality === 'boolean') setHighQuality(parsed.highQuality);
           if (typeof parsed.enableNameWatermark === 'boolean') {
             setEnableNameWatermark(parsed.enableNameWatermark);
@@ -160,28 +174,26 @@ export default function App() {
           }
         }
       } catch (e) {
-        // Abaikan jika belum ada pengaturan
+        // Abaikan jika penyimpanan belum terisi
       }
     })();
 
     return () => {
-      if (focusTimeoutRef.current) clearTimeout(focusTimeoutRef.current);
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
       if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
     };
   }, []);
 
-  // Simpan perubahan pengaturan otomatis
   useEffect(() => {
     const data = {
       showGrid,
-      mirrorFront,
       highQuality,
       enableNameWatermark,
       customName,
       enableLocationWatermark,
     };
     AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(data)).catch(() => {});
-  }, [showGrid, mirrorFront, highQuality, enableNameWatermark, customName, enableLocationWatermark]);
+  }, [showGrid, highQuality, enableNameWatermark, customName, enableLocationWatermark]);
 
   const fetchMinimalLocation = async () => {
     setLoadingLocation(true);
@@ -203,8 +215,7 @@ export default function App() {
       });
 
       if (geos && geos.length > 0) {
-        const formatted = formatMinimalLocation(geos[0]);
-        setLocationText(formatted);
+        setLocationText(formatMinimalLocation(geos[0]));
       }
     } catch (error) {
       Alert.alert('Lokasi Gagal', 'Pastikan GPS perangkat dalam keadaan aktif.');
@@ -220,22 +231,37 @@ export default function App() {
     }
   };
 
+  // Gestur tarik vertikal yang stabil tanpa akumulasi eksponensial
   const zoomPanResponder = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
       onMoveShouldSetPanResponder: () => true,
       onPanResponderGrant: () => {
-        startZoomRef.current = zoom;
+        startSliderRef.current = currentSliderRef.current;
       },
       onPanResponderMove: (_, gestureState) => {
-        const delta = -gestureState.dy / SLIDER_HEIGHT;
-        const nextZoom = Math.min(1, Math.max(0, startZoomRef.current + delta));
-        setZoom(nextZoom);
+        const delta = -gestureState.dy / DRAG_SENSITIVITY;
+        const nextPos = Math.min(1, Math.max(0, startSliderRef.current + delta));
+        currentSliderRef.current = nextPos;
+
+        if (!rafRef.current) {
+          rafRef.current = requestAnimationFrame(() => {
+            setSliderPos(currentSliderRef.current);
+            rafRef.current = null;
+          });
+        }
+      },
+      onPanResponderRelease: () => {
+        setSliderPos(currentSliderRef.current);
       },
     })
   ).current;
 
-  startZoomRef.current = zoom;
+  const adjustZoomStep = (delta) => {
+    const next = Math.min(1, Math.max(0, currentSliderRef.current + delta));
+    currentSliderRef.current = next;
+    setSliderPos(next);
+  };
 
   if (!cameraPermission) {
     return <View style={styles.container} />;
@@ -257,8 +283,10 @@ export default function App() {
   }
 
   const toggleFacing = () => {
+    setIsCameraReady(false);
     setFacing((prev) => (prev === 'back' ? 'front' : 'back'));
-    setZoom(0);
+    currentSliderRef.current = 0;
+    setSliderPos(0);
   };
 
   const toggleFlash = () => {
@@ -276,31 +304,42 @@ export default function App() {
   const handleViewfinderTap = (event) => {
     const { locationX, locationY } = event.nativeEvent;
     setFocusPoint({ x: locationX, y: locationY });
-    setAutofocus('off');
-
-    if (focusTimeoutRef.current) clearTimeout(focusTimeoutRef.current);
-    focusTimeoutRef.current = setTimeout(() => {
-      setAutofocus('on');
-    }, 120);
-
     setTimeout(() => {
       setFocusPoint(null);
-    }, 1400);
+    }, 1100);
   };
 
   const captureNow = async () => {
-    if (!cameraRef.current) return;
+    if (!cameraRef.current || isCapturing) return;
+    setIsCapturing(true);
     try {
-      const photo = await cameraRef.current.takePictureAsync({
-        quality: highQuality ? 0.94 : 0.82,
-      });
-      setPhotoData({
-        uri: photo.uri,
-        width: photo.width || 3000,
-        height: photo.height || 4000,
-      });
+      let photo;
+      try {
+        photo = await cameraRef.current.takePictureAsync({
+          quality: highQuality ? 0.92 : 0.8,
+        });
+      } catch (firstErr) {
+        // Fallback mode cepat jika HAL kamera perangkat menolak pemrosesan penuh
+        photo = await cameraRef.current.takePictureAsync({
+          quality: 0.82,
+          skipProcessing: true,
+        });
+      }
+
+      if (photo && photo.uri) {
+        setPhotoData({
+          uri: photo.uri,
+          width: photo.width || 3000,
+          height: photo.height || 4000,
+        });
+      }
     } catch (error) {
-      Alert.alert('Gagal', 'Tidak dapat mengambil foto.');
+      Alert.alert(
+        'Gagal Memotret',
+        error?.message || 'Kamera belum siap, silakan coba ketuk ulang.'
+      );
+    } finally {
+      setIsCapturing(false);
     }
   };
 
@@ -338,31 +377,37 @@ export default function App() {
     if (!photoData || isSaving) return;
     setIsSaving(true);
     try {
-      if (!mediaPermission?.granted) {
-        const res = await requestMediaPermission();
-        if (!res.granted) {
-          Alert.alert('Izin Ditolak', 'Izin galeri dibutuhkan untuk menyimpan foto.');
-          setIsSaving(false);
-          return;
-        }
+      let granted = mediaPermission?.granted;
+      if (!granted) {
+        const res = await MediaLibrary.requestPermissionsAsync(true);
+        granted = res.granted;
+      }
+
+      if (!granted) {
+        Alert.alert('Izin Galeri Ditolak', 'Berikan izin foto/media di pengaturan HP Anda.');
+        setIsSaving(false);
+        return;
       }
 
       let finalUri = photoData.uri;
 
-      // Cetak watermark ke dalam file gambar jika salah satu watermark aktif
       if (hasActiveWatermark && watermarkShotRef.current) {
-        finalUri = await captureRef(watermarkShotRef, {
-          format: 'jpg',
-          quality: highQuality ? 0.94 : 0.85,
-          result: 'tmpfile',
-        });
+        try {
+          finalUri = await captureRef(watermarkShotRef, {
+            format: 'jpg',
+            quality: highQuality ? 0.92 : 0.85,
+            result: 'tmpfile',
+          });
+        } catch (shotErr) {
+          finalUri = photoData.uri;
+        }
       }
 
-      await MediaLibrary.createAssetAsync(finalUri);
+      await MediaLibrary.saveToLibraryAsync(finalUri);
       setLastSavedUri(finalUri);
       setPhotoData(null);
     } catch (error) {
-      Alert.alert('Gagal', 'Terjadi kesalahan saat menyimpan foto.');
+      Alert.alert('Gagal Menyimpan', error?.message || 'Tidak dapat menyimpan ke galeri.');
     } finally {
       setIsSaving(false);
     }
@@ -378,7 +423,8 @@ export default function App() {
     return { flex: 1, width: SCREEN_WIDTH };
   };
 
-  const displayZoom = (1 + zoom * 7).toFixed(1);
+  const cameraZoomValue = sliderToCameraZoom(sliderPos);
+  const displayZoom = (1 + cameraZoomValue * 7).toFixed(1);
 
   const renderWatermarkOverlay = () => {
     if (!hasActiveWatermark) return null;
@@ -394,7 +440,7 @@ export default function App() {
     );
   };
 
-  // Layar pratinjau foto sebelum disimpan
+  // Layar pratinjau hasil jepretan & simpan ke galeri
   if (photoData) {
     const imgRatio = photoData.width / photoData.height;
     return (
@@ -463,12 +509,12 @@ export default function App() {
         >
           <CameraView
             ref={cameraRef}
+            mode="picture"
             style={styles.camera}
             facing={facing}
             flash={flash}
-            zoom={zoom}
-            autofocus={autofocus}
-            mirror={facing === 'front' ? mirrorFront : false}
+            zoom={cameraZoomValue}
+            onCameraReady={() => setIsCameraReady(true)}
           />
 
           {showGrid && (
@@ -496,7 +542,6 @@ export default function App() {
             </View>
           )}
 
-          {/* Pratinjau langsung watermark di pojok kiri bawah viewfinder */}
           {renderWatermarkOverlay()}
         </View>
       </View>
@@ -535,7 +580,7 @@ export default function App() {
         </TouchableOpacity>
       </View>
 
-      {/* Dock Bawah + Slider Zoom Vertikal */}
+      {/* Dock Bawah + Slider Zoom Vertikal Halus */}
       <View style={styles.bottomDock}>
         <View style={styles.shutterRow}>
           <View style={styles.sideSlot}>
@@ -553,8 +598,9 @@ export default function App() {
           </View>
 
           <TouchableOpacity
-            style={styles.shutterOuter}
+            style={[styles.shutterOuter, !isCameraReady && { opacity: 0.6 }]}
             activeOpacity={0.8}
+            disabled={isCapturing}
             onPress={handleShutterPress}
           >
             <View
@@ -566,9 +612,24 @@ export default function App() {
           </TouchableOpacity>
 
           <View style={styles.rightCluster}>
+            {/* Garis Zoom Vertikal Halus di Samping Shutter */}
             <View style={styles.zoomContainer}>
-              <TouchableOpacity onPress={() => setZoom(0)} activeOpacity={0.7}>
+              <TouchableOpacity
+                onPress={() => {
+                  currentSliderRef.current = 0;
+                  setSliderPos(0);
+                }}
+                activeOpacity={0.7}
+              >
                 <Text style={styles.zoomLabel}>{displayZoom}x</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.zoomStepBtn}
+                onPress={() => adjustZoomStep(0.08)}
+                hitSlop={{ top: 6, bottom: 4, left: 10, right: 10 }}
+              >
+                <Text style={styles.zoomStepText}>+</Text>
               </TouchableOpacity>
 
               <View
@@ -576,20 +637,33 @@ export default function App() {
                 {...zoomPanResponder.panHandlers}
               >
                 <View style={styles.zoomTrack}>
+                  {/* Titik skala bertahap */}
+                  <View style={[styles.zoomTick, { bottom: '25%' }]} />
+                  <View style={[styles.zoomTick, { bottom: '50%' }]} />
+                  <View style={[styles.zoomTick, { bottom: '75%' }]} />
+
                   <View
                     style={[
                       styles.zoomFill,
-                      { height: `${Math.max(6, zoom * 100)}%` },
+                      { height: `${Math.max(4, sliderPos * 100)}%` },
                     ]}
                   />
                   <View
                     style={[
                       styles.zoomThumb,
-                      { bottom: `${zoom * 86}%` },
+                      { bottom: `${sliderPos * 88}%` },
                     ]}
                   />
                 </View>
               </View>
+
+              <TouchableOpacity
+                style={styles.zoomStepBtn}
+                onPress={() => adjustZoomStep(-0.08)}
+                hitSlop={{ top: 4, bottom: 6, left: 10, right: 10 }}
+              >
+                <Text style={styles.zoomStepText}>−</Text>
+              </TouchableOpacity>
             </View>
 
             <TouchableOpacity style={styles.flipButton} onPress={toggleFacing}>
@@ -624,7 +698,6 @@ export default function App() {
             </View>
 
             <ScrollView showsVerticalScrollIndicator={false}>
-              {/* Kategori 1: Pengaturan Umum */}
               <Text style={styles.sectionLabel}>KAMERA UMUM</Text>
               <View style={styles.cardGroup}>
                 <View style={styles.settingRow}>
@@ -644,21 +717,6 @@ export default function App() {
 
                 <View style={styles.settingRow}>
                   <View style={styles.settingInfo}>
-                    <Text style={styles.settingTitle}>Mirror Kamera Depan</Text>
-                    <Text style={styles.settingDesc}>Balik hasil foto selfie secara horizontal</Text>
-                  </View>
-                  <Switch
-                    value={mirrorFront}
-                    onValueChange={setMirrorFront}
-                    trackColor={{ false: '#3f3f46', true: '#ca8a04' }}
-                    thumbColor={mirrorFront ? '#facc15' : '#a1a1aa'}
-                  />
-                </View>
-
-                <View style={styles.divider} />
-
-                <View style={styles.settingRow}>
-                  <View style={styles.settingInfo}>
                     <Text style={styles.settingTitle}>Kualitas Foto Tinggi</Text>
                     <Text style={styles.settingDesc}>Detail maksimal dengan kompresi minimal</Text>
                   </View>
@@ -671,7 +729,6 @@ export default function App() {
                 </View>
               </View>
 
-              {/* Kategori 2: Watermark Custom & Lokasi */}
               <Text style={styles.sectionLabel}>WATERMARK POJOK KIRI BAWAH</Text>
               <View style={styles.cardGroup}>
                 <View style={styles.settingRow}>
@@ -815,7 +872,6 @@ const styles = StyleSheet.create({
     fontSize: 72,
     fontWeight: '700',
   },
-  // Watermark pojok kiri bawah (font ringan, tidak kaku, tidak terlalu tebal)
   watermarkContainer: {
     position: 'absolute',
     left: 16,
@@ -876,8 +932,8 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    paddingBottom: 34,
-    paddingTop: 18,
+    paddingBottom: 32,
+    paddingTop: 14,
     paddingHorizontal: 20,
     backgroundColor: 'rgba(9, 9, 11, 0.78)',
   },
@@ -933,16 +989,16 @@ const styles = StyleSheet.create({
     backgroundColor: '#ef4444',
   },
   rightCluster: {
-    width: 112,
+    width: 114,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'flex-end',
-    gap: 12,
+    gap: 10,
   },
   zoomContainer: {
     alignItems: 'center',
-    backgroundColor: 'rgba(24, 24, 27, 0.85)',
-    paddingVertical: 8,
+    backgroundColor: 'rgba(24, 24, 27, 0.88)',
+    paddingVertical: 6,
     paddingHorizontal: 8,
     borderRadius: 20,
     borderWidth: 1,
@@ -952,10 +1008,19 @@ const styles = StyleSheet.create({
     color: '#facc15',
     fontSize: 11,
     fontWeight: '700',
-    marginBottom: 6,
+    marginBottom: 2,
+  },
+  zoomStepBtn: {
+    paddingVertical: 2,
+    paddingHorizontal: 8,
+  },
+  zoomStepText: {
+    color: '#a1a1aa',
+    fontSize: 13,
+    fontWeight: '700',
   },
   zoomTrackTouchArea: {
-    width: 26,
+    width: 32,
     height: SLIDER_HEIGHT,
     justifyContent: 'center',
     alignItems: 'center',
@@ -964,9 +1029,15 @@ const styles = StyleSheet.create({
     width: 4,
     height: SLIDER_HEIGHT,
     borderRadius: 2,
-    backgroundColor: 'rgba(255, 255, 255, 0.22)',
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
     justifyContent: 'flex-end',
     alignItems: 'center',
+  },
+  zoomTick: {
+    position: 'absolute',
+    width: 8,
+    height: 1.5,
+    backgroundColor: 'rgba(255, 255, 255, 0.35)',
   },
   zoomFill: {
     width: 4,
@@ -975,11 +1046,11 @@ const styles = StyleSheet.create({
   },
   zoomThumb: {
     position: 'absolute',
-    width: 16,
-    height: 16,
-    borderRadius: 8,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
     backgroundColor: '#fff',
-    borderWidth: 2,
+    borderWidth: 2.5,
     borderColor: '#facc15',
   },
   flipButton: {
@@ -1041,7 +1112,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
   },
-  // Styling Modal Pengaturan
   modalBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(0, 0, 0, 0.65)',
