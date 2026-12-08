@@ -14,25 +14,29 @@
       },
       "permissions": [
         "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
         "android.permission.ACCESS_COARSE_LOCATION",
         "android.permission.ACCESS_FINE_LOCATION",
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE",
-        "android.permission.READ_MEDIA_IMAGES"
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO"
       ]
     },
     "plugins": [
       [
         "expo-camera",
         {
-          "cameraPermission": "Izinkan aplikasi mengakses kamera untuk mengambil foto."
+          "cameraPermission": "Izinkan aplikasi mengakses kamera untuk mengambil foto dan video.",
+          "microphonePermission": "Izinkan aplikasi mengakses mikrofon untuk merekam suara video.",
+          "recordAudioAndroid": true
         }
       ],
       [
         "expo-media-library",
         {
           "photosPermission": "Izinkan aplikasi mengakses galeri.",
-          "savePhotosPermission": "Izinkan aplikasi menyimpan foto ke galeri."
+          "savePhotosPermission": "Izinkan aplikasi menyimpan foto dan video ke galeri."
         }
       ],
       [
