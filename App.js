@@ -30,9 +30,22 @@ import { captureRef } from 'react-native-view-shot';
 import { StatusBar } from 'expo-status-bar';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
-const SLIDER_HEIGHT = 112;
-const DRAG_SENSITIVITY = 175;
-const SETTINGS_KEY = '@kamera_settings_v1';
+const SLIDER_HEIGHT = 72;
+const DRAG_SENSITIVITY = 145;
+const SETTINGS_KEY = '@kamera_settings_v2';
+
+const RESOLUTION_MAP = {
+  high: { label: 'Tinggi', quality: 0.95, videoQuality: '1080p' },
+  medium: { label: 'Medium', quality: 0.78, videoQuality: '720p' },
+  low: { label: 'Low', quality: 0.55, videoQuality: '480p' },
+};
+
+const ASPECT_OPTIONS = [
+  { id: '4:3', label: '4:3' },
+  { id: '16:9', label: '16:9' },
+  { id: '1:1', label: '1:1' },
+  { id: 'FULL', label: 'Penuh' },
+];
 
 const toTitleCase = (str) => {
   if (!str) return '';
@@ -142,7 +155,6 @@ const formatDuration = (sec) => {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 };
 
-// Ikon geometris minimalis Focus (panah merah)
 const FocusIcon = ({ active }) => {
   const color = active ? '#facc15' : '#a1a1aa';
   return (
@@ -156,7 +168,6 @@ const FocusIcon = ({ active }) => {
   );
 };
 
-// Ikon geometris minimalis Zoom In/Out (panah hijau)
 const ZoomIcon = ({ active }) => {
   const color = active ? '#facc15' : '#a1a1aa';
   return (
@@ -170,7 +181,6 @@ const ZoomIcon = ({ active }) => {
   );
 };
 
-// Ikon geometris minimalis Balik Kamera
 const FlipIcon = () => (
   <View style={styles.flipIconBox}>
     <View style={styles.flipArc} />
@@ -194,14 +204,13 @@ export default function App() {
   const [countdown, setCountdown] = useState(null);
   const [isCameraReady, setIsCameraReady] = useState(false);
 
-  // Slider kanan: Zoom (0.0 - 1.0)
+  // Slider kanan: Zoom (0.0 - 1.0) & Slider kiri: Focus (0.0 - 1.0)
   const [zoomPos, setZoomPos] = useState(0);
-  // Slider kiri: Focus (0.0 = AF otomatis, >0 = Focus lock bertahap 1..10)
   const [focusPos, setFocusPos] = useState(0);
   const [autofocusMode, setAutofocusMode] = useState('on');
   const [focusPoint, setFocusPoint] = useState(null);
 
-  // Status perekaman video
+  // Status perekaman video & notifikasi singkat
   const [isRecording, setIsRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [statusToast, setStatusToast] = useState('');
@@ -209,44 +218,55 @@ export default function App() {
   // Pengaturan kamera & watermark
   const [settingsVisible, setSettingsVisible] = useState(false);
   const [showGrid, setShowGrid] = useState(true);
-  const [highQuality, setHighQuality] = useState(true);
+  const [resolution, setResolution] = useState('high'); // 'high' | 'medium' | 'low'
+  const [autoSave, setAutoSave] = useState(true);
   const [enableNameWatermark, setEnableNameWatermark] = useState(false);
   const [customName, setCustomName] = useState('');
   const [enableLocationWatermark, setEnableLocationWatermark] = useState(false);
   const [locationText, setLocationText] = useState('');
   const [loadingLocation, setLoadingLocation] = useState(false);
 
-  // Hasil foto & pratinjau
-  const [photoData, setPhotoData] = useState(null);
+  // Proses penyimpanan otomatis & pratinjau galeri
+  const [pendingWatermarkPhoto, setPendingWatermarkPhoto] = useState(null);
+  const [manualPreviewPhoto, setManualPreviewPhoto] = useState(null);
   const [lastSavedUri, setLastSavedUri] = useState(null);
   const [galleryPreviewUri, setGalleryPreviewUri] = useState(null);
   const [isCapturing, setIsCapturing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
   const cameraRef = useRef(null);
-  const watermarkShotRef = useRef(null);
+  const offscreenShotRef = useRef(null);
+  const manualShotRef = useRef(null);
 
-  // Refs untuk Zoom slider
+  // Refs Zoom & Focus
   const currentZoomRef = useRef(0);
   const startZoomRef = useRef(0);
   const zoomRafRef = useRef(null);
 
-  // Refs untuk Focus slider
   const currentFocusRef = useRef(0);
   const startFocusRef = useRef(0);
   const focusRafRef = useRef(null);
   const lastFocusStepRef = useRef(0);
   const refocusPulseTimeoutRef = useRef(null);
 
-  // Refs untuk Shutter swipe kanan-kiri
+  // Refs state terbaru untuk PanResponder agar tidak stale
   const shutterTranslateX = useRef(new Animated.Value(0)).current;
   const cameraModeRef = useRef('picture');
   const isRecordingRef = useRef(false);
   const isCapturingRef = useRef(false);
+  const timerSecondsRef = useRef(0);
+  const countdownRef = useRef(null);
+  const resolutionRef = useRef('high');
+  const autoSaveRef = useRef(true);
+  const hasWatermarkRef = useRef(false);
 
   const countdownIntervalRef = useRef(null);
   const recordIntervalRef = useRef(null);
   const toastTimeoutRef = useRef(null);
+
+  const hasActiveWatermark =
+    (enableNameWatermark && customName.trim().length > 0) ||
+    (enableLocationWatermark && locationText.trim().length > 0);
 
   useEffect(() => {
     currentZoomRef.current = zoomPos;
@@ -268,12 +288,32 @@ export default function App() {
     isCapturingRef.current = isCapturing;
   }, [isCapturing]);
 
+  useEffect(() => {
+    timerSecondsRef.current = timerSeconds;
+  }, [timerSeconds]);
+
+  useEffect(() => {
+    countdownRef.current = countdown;
+  }, [countdown]);
+
+  useEffect(() => {
+    resolutionRef.current = resolution;
+  }, [resolution]);
+
+  useEffect(() => {
+    autoSaveRef.current = autoSave;
+  }, [autoSave]);
+
+  useEffect(() => {
+    hasWatermarkRef.current = hasActiveWatermark;
+  }, [hasActiveWatermark]);
+
   const showToast = (msg) => {
     setStatusToast(msg);
     if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
     toastTimeoutRef.current = setTimeout(() => {
       setStatusToast('');
-    }, 2200);
+    }, 1800);
   };
 
   useEffect(() => {
@@ -283,7 +323,11 @@ export default function App() {
         if (saved) {
           const parsed = JSON.parse(saved);
           if (typeof parsed.showGrid === 'boolean') setShowGrid(parsed.showGrid);
-          if (typeof parsed.highQuality === 'boolean') setHighQuality(parsed.highQuality);
+          if (parsed.resolution && RESOLUTION_MAP[parsed.resolution]) {
+            setResolution(parsed.resolution);
+          }
+          if (typeof parsed.aspectRatio === 'string') setAspectRatio(parsed.aspectRatio);
+          if (typeof parsed.autoSave === 'boolean') setAutoSave(parsed.autoSave);
           if (typeof parsed.enableNameWatermark === 'boolean') {
             setEnableNameWatermark(parsed.enableNameWatermark);
           }
@@ -296,7 +340,7 @@ export default function App() {
           }
         }
       } catch (e) {
-        // Abaikan jika penyimpanan kosong
+        // Abaikan jika penyimpanan belum terisi
       }
     })();
 
@@ -313,13 +357,33 @@ export default function App() {
   useEffect(() => {
     const data = {
       showGrid,
-      highQuality,
+      resolution,
+      aspectRatio,
+      autoSave,
       enableNameWatermark,
       customName,
       enableLocationWatermark,
     };
     AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(data)).catch(() => {});
-  }, [showGrid, highQuality, enableNameWatermark, customName, enableLocationWatermark]);
+  }, [
+    showGrid,
+    resolution,
+    aspectRatio,
+    autoSave,
+    enableNameWatermark,
+    customName,
+    enableLocationWatermark,
+  ]);
+
+  const ensureGalleryPermission = async () => {
+    if (mediaPermission?.granted) return true;
+    try {
+      const res = await MediaLibrary.requestPermissionsAsync(true);
+      return !!res?.granted;
+    } catch (e) {
+      return false;
+    }
+  };
 
   const fetchMinimalLocation = async () => {
     setLoadingLocation(true);
@@ -357,7 +421,6 @@ export default function App() {
     }
   };
 
-  // Trigger penyesuaian fokus bertahap saat slider kiri digeser
   const applyFocusStep = (nextPos) => {
     if (nextPos <= 0.02) {
       setAutofocusMode('on');
@@ -449,7 +512,7 @@ export default function App() {
       onMoveShouldSetPanResponder: () => true,
       onPanResponderMove: (_, gestureState) => {
         if (isRecordingRef.current) return;
-        const clampedX = Math.max(-30, Math.min(30, gestureState.dx));
+        const clampedX = Math.max(-28, Math.min(28, gestureState.dx));
         shutterTranslateX.setValue(clampedX);
       },
       onPanResponderRelease: (_, gestureState) => {
@@ -464,10 +527,9 @@ export default function App() {
           return;
         }
 
-        // Tarik ke kanan -> Video, tarik ke kiri -> Foto (atau balik mode)
-        if (gestureState.dx > 22) {
+        if (gestureState.dx > 20) {
           switchCameraMode('video');
-        } else if (gestureState.dx < -22) {
+        } else if (gestureState.dx < -20) {
           switchCameraMode('picture');
         } else if (Math.abs(gestureState.dx) < 10 && Math.abs(gestureState.dy) < 10) {
           handleShutterAction();
@@ -507,9 +569,11 @@ export default function App() {
     setFlash((prev) => (prev === 'off' ? 'auto' : prev === 'auto' ? 'on' : 'off'));
   };
 
-  const toggleAspectRatio = () => {
+  const cycleAspectRatio = () => {
     if (isRecording) return;
-    setAspectRatio((prev) => (prev === '4:3' ? '16:9' : prev === '16:9' ? 'FULL' : '4:3'));
+    const order = ['4:3', '16:9', '1:1', 'FULL'];
+    const idx = order.indexOf(aspectRatio);
+    setAspectRatio(order[(idx + 1) % order.length]);
   };
 
   const toggleTimer = () => {
@@ -531,37 +595,88 @@ export default function App() {
 
     setTimeout(() => {
       setFocusPoint(null);
-    }, 1000);
+    }, 900);
+  };
+
+  // Simpan langsung file ke galeri
+  const commitFileToGallery = async (uri) => {
+    try {
+      const granted = await ensureGalleryPermission();
+      if (!granted) {
+        Alert.alert('Izin Galeri', 'Aktifkan izin media/galeri di pengaturan HP Anda.');
+        return;
+      }
+      await MediaLibrary.saveToLibraryAsync(uri);
+      setLastSavedUri(uri);
+      showToast('Tersimpan ke galeri');
+    } catch (error) {
+      Alert.alert('Gagal Menyimpan', 'Tidak dapat menyimpan foto ke galeri.');
+    }
+  };
+
+  // Dipanggil setelah gambar pada compositor offscreen selesai di-load
+  const handleOffscreenImageLoaded = () => {
+    if (!pendingWatermarkPhoto) return;
+    const rawUri = pendingWatermarkPhoto.uri;
+    const q = RESOLUTION_MAP[resolutionRef.current]?.quality ?? 0.9;
+
+    setTimeout(async () => {
+      try {
+        if (offscreenShotRef.current) {
+          const stampedUri = await captureRef(offscreenShotRef, {
+            format: 'jpg',
+            quality: q,
+            result: 'tmpfile',
+          });
+          await commitFileToGallery(stampedUri);
+        } else {
+          await commitFileToGallery(rawUri);
+        }
+      } catch (e) {
+        await commitFileToGallery(rawUri);
+      } finally {
+        setPendingWatermarkPhoto(null);
+      }
+    }, 120);
   };
 
   const captureNow = async () => {
     if (!cameraRef.current || isCapturingRef.current) return;
     setIsCapturing(true);
+    const activeQuality = RESOLUTION_MAP[resolutionRef.current]?.quality ?? 0.9;
+
     try {
       let photo;
       try {
         photo = await cameraRef.current.takePictureAsync({
-          quality: highQuality ? 0.92 : 0.8,
+          quality: activeQuality,
         });
       } catch (firstErr) {
         photo = await cameraRef.current.takePictureAsync({
-          quality: 0.82,
+          quality: activeQuality,
           skipProcessing: true,
         });
       }
 
       if (photo && photo.uri) {
-        setPhotoData({
+        const captured = {
           uri: photo.uri,
           width: photo.width || 3000,
           height: photo.height || 4000,
-        });
+        };
+
+        if (autoSaveRef.current) {
+          if (hasWatermarkRef.current) {
+            setPendingWatermarkPhoto(captured);
+          } else {
+            await commitFileToGallery(captured.uri);
+          }
+        } else {
+          setManualPreviewPhoto(captured);
+        }
       }
     } catch (error) {
-      Alert.alert(
-        'Gagal Memotret',
-        error?.message || 'Kamera belum siap, silakan coba ketuk ulang.'
-      );
+      Alert.alert('Gagal Memotret', 'Kamera belum siap, silakan coba kembali.');
     } finally {
       setIsCapturing(false);
     }
@@ -588,18 +703,7 @@ export default function App() {
       setIsRecording(false);
 
       if (video && video.uri) {
-        let granted = mediaPermission?.granted;
-        if (!granted) {
-          const res = await MediaLibrary.requestPermissionsAsync(true);
-          granted = res.granted;
-        }
-        if (granted) {
-          await MediaLibrary.saveToLibraryAsync(video.uri);
-          setLastSavedUri(video.uri);
-          showToast('Video tersimpan ke galeri');
-        } else {
-          Alert.alert('Izin Galeri', 'Berikan izin media untuk menyimpan video.');
-        }
+        await commitFileToGallery(video.uri);
       }
     } catch (error) {
       if (recordIntervalRef.current) {
@@ -607,7 +711,7 @@ export default function App() {
         recordIntervalRef.current = null;
       }
       setIsRecording(false);
-      Alert.alert('Gagal Merekam', error?.message || 'Tidak dapat merekam video.');
+      Alert.alert('Gagal Merekam', 'Perangkat tidak dapat memulai perekaman video.');
     }
   };
 
@@ -630,18 +734,19 @@ export default function App() {
       return;
     }
 
-    if (countdown !== null) {
+    if (countdownRef.current !== null) {
       clearInterval(countdownIntervalRef.current);
       setCountdown(null);
       return;
     }
 
-    if (timerSeconds === 0) {
+    const delay = timerSecondsRef.current;
+    if (delay === 0) {
       captureNow();
       return;
     }
 
-    let remaining = timerSeconds;
+    let remaining = delay;
     setCountdown(remaining);
     countdownIntervalRef.current = setInterval(() => {
       remaining -= 1;
@@ -655,46 +760,24 @@ export default function App() {
     }, 1000);
   };
 
-  const hasActiveWatermark =
-    (enableNameWatermark && customName.trim().length > 0) ||
-    (enableLocationWatermark && locationText.trim().length > 0);
-
-  const savePhoto = async () => {
-    if (!photoData || isSaving) return;
+  const saveManualPhoto = async () => {
+    if (!manualPreviewPhoto || isSaving) return;
     setIsSaving(true);
     try {
-      let granted = mediaPermission?.granted;
-      if (!granted) {
-        const res = await MediaLibrary.requestPermissionsAsync(true);
-        granted = res.granted;
-      }
-
-      if (!granted) {
-        Alert.alert('Izin Galeri Ditolak', 'Berikan izin foto/media di pengaturan HP Anda.');
-        setIsSaving(false);
-        return;
-      }
-
-      let finalUri = photoData.uri;
-
-      if (hasActiveWatermark && watermarkShotRef.current) {
+      let finalUri = manualPreviewPhoto.uri;
+      if (hasActiveWatermark && manualShotRef.current) {
         try {
-          finalUri = await captureRef(watermarkShotRef, {
+          finalUri = await captureRef(manualShotRef, {
             format: 'jpg',
-            quality: highQuality ? 0.92 : 0.85,
+            quality: RESOLUTION_MAP[resolution]?.quality ?? 0.9,
             result: 'tmpfile',
           });
-        } catch (shotErr) {
-          finalUri = photoData.uri;
+        } catch (e) {
+          finalUri = manualPreviewPhoto.uri;
         }
       }
-
-      await MediaLibrary.saveToLibraryAsync(finalUri);
-      setLastSavedUri(finalUri);
-      setPhotoData(null);
-      showToast('Foto tersimpan');
-    } catch (error) {
-      Alert.alert('Gagal Menyimpan', error?.message || 'Tidak dapat menyimpan ke galeri.');
+      await commitFileToGallery(finalUri);
+      setManualPreviewPhoto(null);
     } finally {
       setIsSaving(false);
     }
@@ -703,6 +786,9 @@ export default function App() {
   const getCameraFrameStyle = () => {
     if (cameraMode === 'video' || aspectRatio === '16:9') {
       return { width: SCREEN_WIDTH, height: (SCREEN_WIDTH * 16) / 9 };
+    }
+    if (aspectRatio === '1:1') {
+      return { width: SCREEN_WIDTH, height: SCREEN_WIDTH };
     }
     if (aspectRatio === '4:3') {
       return { width: SCREEN_WIDTH, height: (SCREEN_WIDTH * 4) / 3 };
@@ -713,6 +799,7 @@ export default function App() {
   const cameraZoomValue = sliderToCameraZoom(zoomPos);
   const displayZoom = (1 + cameraZoomValue * 7).toFixed(1);
   const displayFocus = focusPos <= 0.02 ? 'AF' : `${Math.max(1, Math.round(focusPos * 10))}`;
+  const currentRatioObj = ASPECT_OPTIONS.find((item) => item.id === aspectRatio) || ASPECT_OPTIONS[0];
 
   const renderWatermarkOverlay = () => {
     if (!hasActiveWatermark) return null;
@@ -728,19 +815,19 @@ export default function App() {
     );
   };
 
-  // Pratinjau foto sebelum disimpan
-  if (photoData) {
-    const imgRatio = photoData.width / photoData.height;
+  // Mode pratinjau manual (hanya tampil jika Auto Save dimatikan di pengaturan)
+  if (manualPreviewPhoto) {
+    const imgRatio = manualPreviewPhoto.width / manualPreviewPhoto.height;
     return (
       <SafeAreaView style={styles.container}>
         <StatusBar style="light" />
         <View style={styles.previewStage}>
           <View
-            ref={watermarkShotRef}
+            ref={manualShotRef}
             collapsable={false}
             style={[styles.shotWrapper, { aspectRatio: imgRatio }]}
           >
-            <Image source={{ uri: photoData.uri }} style={styles.shotImage} />
+            <Image source={{ uri: manualPreviewPhoto.uri }} style={styles.shotImage} />
             {renderWatermarkOverlay()}
           </View>
         </View>
@@ -749,17 +836,17 @@ export default function App() {
           <TouchableOpacity
             style={styles.secondaryButton}
             disabled={isSaving}
-            onPress={() => setPhotoData(null)}
+            onPress={() => setManualPreviewPhoto(null)}
           >
             <Text style={styles.buttonTextLight}>Ulangi</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.primaryButton}
             disabled={isSaving}
-            onPress={savePhoto}
+            onPress={saveManualPhoto}
           >
             <Text style={styles.buttonTextDark}>
-              {isSaving ? 'Menyimpan...' : 'Simpan ke Galeri'}
+              {isSaving ? 'Menyimpan...' : 'Simpan'}
             </Text>
           </TouchableOpacity>
         </View>
@@ -767,7 +854,7 @@ export default function App() {
     );
   }
 
-  // Pratinjau file terakhir dari tombol galeri mini
+  // Pratinjau foto terakhir dari lingkaran galeri kiri bawah
   if (galleryPreviewUri) {
     return (
       <SafeAreaView style={styles.container}>
@@ -778,7 +865,7 @@ export default function App() {
             style={styles.secondaryButton}
             onPress={() => setGalleryPreviewUri(null)}
           >
-            <Text style={styles.buttonTextLight}>Kembali ke Kamera</Text>
+            <Text style={styles.buttonTextLight}>Tutup</Text>
           </TouchableOpacity>
         </View>
       </SafeAreaView>
@@ -789,6 +876,31 @@ export default function App() {
     <View style={styles.container}>
       <StatusBar style="light" />
 
+      {/* Compositor watermark tersembunyi untuk Auto-Save tanpa layar konfirmasi */}
+      {pendingWatermarkPhoto && (
+        <View
+          ref={offscreenShotRef}
+          collapsable={false}
+          pointerEvents="none"
+          style={[
+            styles.offscreenCompositor,
+            {
+              width: SCREEN_WIDTH,
+              height:
+                (SCREEN_WIDTH * pendingWatermarkPhoto.height) /
+                pendingWatermarkPhoto.width,
+            },
+          ]}
+        >
+          <Image
+            source={{ uri: pendingWatermarkPhoto.uri }}
+            style={styles.shotImage}
+            onLoad={handleOffscreenImageLoaded}
+          />
+          {renderWatermarkOverlay()}
+        </View>
+      )}
+
       {/* Area Viewfinder */}
       <View style={styles.viewfinderWrapper}>
         <View
@@ -796,6 +908,7 @@ export default function App() {
           onTouchEnd={handleViewfinderTap}
         >
           <CameraView
+            key={`cam-${facing}-${cameraMode}`}
             ref={cameraRef}
             mode={cameraMode}
             style={styles.camera}
@@ -804,6 +917,7 @@ export default function App() {
             zoom={cameraZoomValue}
             autofocus={autofocusMode}
             mute={!micPermission?.granted}
+            videoQuality={RESOLUTION_MAP[resolution]?.videoQuality || '1080p'}
             onCameraReady={() => setIsCameraReady(true)}
           />
 
@@ -821,7 +935,7 @@ export default function App() {
               pointerEvents="none"
               style={[
                 styles.focusBox,
-                { left: focusPoint.x - 28, top: focusPoint.y - 28 },
+                { left: focusPoint.x - 26, top: focusPoint.y - 26 },
               ]}
             />
           )}
@@ -847,9 +961,9 @@ export default function App() {
           </Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.topPill} onPress={toggleAspectRatio}>
+        <TouchableOpacity style={styles.topPill} onPress={cycleAspectRatio}>
           <Text style={styles.topPillText}>
-            {cameraMode === 'video' ? '16:9' : aspectRatio}
+            {cameraMode === 'video' ? '16:9' : currentRatioObj.label}
           </Text>
         </TouchableOpacity>
 
@@ -872,7 +986,7 @@ export default function App() {
         </TouchableOpacity>
       </View>
 
-      {/* Indikator Durasi Rekaman Video / Toast Status */}
+      {/* Indikator Durasi Rekaman Video / Toast Simpan Otomatis */}
       {isRecording ? (
         <View style={styles.recordBadge}>
           <View style={styles.recordDot} />
@@ -884,9 +998,8 @@ export default function App() {
         </View>
       ) : null}
 
-      {/* Dock Bawah Minimalis: [Galeri] [Focus |] [Shutter Geser] [Zoom |] [Balik] */}
+      {/* Panel Bawah Ultra-Minimalis */}
       <View style={styles.bottomDock}>
-        {/* Indikator Mode Foto / Video (bisa diketuk atau geser tombol shutter) */}
         <View style={styles.modeSelectorRow}>
           <TouchableOpacity
             onPress={() => switchCameraMode('picture')}
@@ -920,7 +1033,7 @@ export default function App() {
         </View>
 
         <View style={styles.controlsRow}>
-          {/* 1. Pratinjau Galeri Mini */}
+          {/* 1. Lingkaran Galeri Mini */}
           <TouchableOpacity
             style={styles.galleryThumb}
             disabled={!lastSavedUri}
@@ -933,7 +1046,7 @@ export default function App() {
             )}
           </TouchableOpacity>
 
-          {/* 2. Pengatur Focus Vertikal (sebelah kiri Shutter) */}
+          {/* 2. Pengatur Focus Vertikal Ringkas (kiri Shutter) */}
           <View style={styles.verticalSliderCol}>
             <TouchableOpacity
               onPress={() => {
@@ -941,7 +1054,7 @@ export default function App() {
                 setFocusPos(0);
                 setAutofocusMode('on');
               }}
-              hitSlop={{ top: 6, bottom: 4, left: 8, right: 8 }}
+              hitSlop={{ top: 4, bottom: 4, left: 8, right: 8 }}
             >
               <Text
                 style={[
@@ -958,8 +1071,6 @@ export default function App() {
               {...focusPanResponder.panHandlers}
             >
               <View style={styles.sliderTrack}>
-                <View style={[styles.sliderTick, { bottom: '33%' }]} />
-                <View style={[styles.sliderTick, { bottom: '66%' }]} />
                 <View
                   style={[
                     styles.sliderFill,
@@ -969,7 +1080,7 @@ export default function App() {
                 <View
                   style={[
                     styles.sliderThumb,
-                    { bottom: `${focusPos * 86}%` },
+                    { bottom: `${focusPos * 84}%` },
                   ]}
                 />
               </View>
@@ -978,13 +1089,12 @@ export default function App() {
             <FocusIcon active={focusPos > 0.02} />
           </View>
 
-          {/* 3. Tombol Shutter (Tarik Kanan-Kiri untuk Foto <-> Video) */}
+          {/* 3. Tombol Shutter Minimalis (Geser Kanan-Kiri: Foto <-> Video) */}
           <View style={styles.shutterSlot}>
             <Animated.View
               {...shutterPanResponder.panHandlers}
               style={[
                 styles.shutterOuter,
-                cameraMode === 'video' && styles.shutterOuterVideo,
                 !isCameraReady && { opacity: 0.6 },
                 { transform: [{ translateX: shutterTranslateX }] },
               ]}
@@ -1000,14 +1110,14 @@ export default function App() {
             </Animated.View>
           </View>
 
-          {/* 4. Pengatur Zoom Vertikal (sebelah kanan Shutter) */}
+          {/* 4. Pengatur Zoom Vertikal Ringkas (kanan Shutter) */}
           <View style={styles.verticalSliderCol}>
             <TouchableOpacity
               onPress={() => {
                 currentZoomRef.current = 0;
                 setZoomPos(0);
               }}
-              hitSlop={{ top: 6, bottom: 4, left: 8, right: 8 }}
+              hitSlop={{ top: 4, bottom: 4, left: 8, right: 8 }}
             >
               <Text
                 style={[
@@ -1024,8 +1134,6 @@ export default function App() {
               {...zoomPanResponder.panHandlers}
             >
               <View style={styles.sliderTrack}>
-                <View style={[styles.sliderTick, { bottom: '33%' }]} />
-                <View style={[styles.sliderTick, { bottom: '66%' }]} />
                 <View
                   style={[
                     styles.sliderFill,
@@ -1035,7 +1143,7 @@ export default function App() {
                 <View
                   style={[
                     styles.sliderThumb,
-                    { bottom: `${zoomPos * 86}%` },
+                    { bottom: `${zoomPos * 84}%` },
                   ]}
                 />
               </View>
@@ -1055,7 +1163,7 @@ export default function App() {
         </View>
       </View>
 
-      {/* Modal Pengaturan Kamera & Watermark */}
+      {/* Modal Pengaturan Kamera */}
       <Modal
         visible={settingsVisible}
         animationType="slide"
@@ -1078,12 +1186,94 @@ export default function App() {
             </View>
 
             <ScrollView showsVerticalScrollIndicator={false}>
+              {/* Kategori 1: Resolusi & Rasio Gambar */}
+              <Text style={styles.sectionLabel}>RESOLUSI & RASIO GAMBAR</Text>
+              <View style={styles.cardGroup}>
+                <View style={styles.blockRow}>
+                  <Text style={styles.settingTitle}>Resolusi Gambar</Text>
+                  <Text style={styles.settingDesc}>
+                    Atur ketajaman dan ukuran penyimpanan file
+                  </Text>
+                  <View style={styles.segmentRow}>
+                    {(['high', 'medium', 'low']).map((key) => {
+                      const active = resolution === key;
+                      return (
+                        <TouchableOpacity
+                          key={key}
+                          style={[styles.segmentBtn, active && styles.segmentBtnActive]}
+                          onPress={() => setResolution(key)}
+                        >
+                          <Text
+                            style={[
+                              styles.segmentText,
+                              active && styles.segmentTextActive,
+                            ]}
+                          >
+                            {RESOLUTION_MAP[key].label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+
+                <View style={styles.divider} />
+
+                <View style={styles.blockRow}>
+                  <Text style={styles.settingTitle}>Rasio Gambar</Text>
+                  <Text style={styles.settingDesc}>
+                    Proporsi bingkai foto saat memotret
+                  </Text>
+                  <View style={styles.segmentRow}>
+                    {ASPECT_OPTIONS.map((item) => {
+                      const active = aspectRatio === item.id;
+                      return (
+                        <TouchableOpacity
+                          key={item.id}
+                          style={[styles.segmentBtn, active && styles.segmentBtnActive]}
+                          onPress={() => setAspectRatio(item.id)}
+                        >
+                          <Text
+                            style={[
+                              styles.segmentText,
+                              active && styles.segmentTextActive,
+                            ]}
+                          >
+                            {item.label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+              </View>
+
+              {/* Kategori 2: Pengaturan Umum */}
               <Text style={styles.sectionLabel}>KAMERA UMUM</Text>
               <View style={styles.cardGroup}>
                 <View style={styles.settingRow}>
                   <View style={styles.settingInfo}>
+                    <Text style={styles.settingTitle}>Simpan Otomatis ke Galeri</Text>
+                    <Text style={styles.settingDesc}>
+                      Langsung menyimpan foto tanpa layar konfirmasi
+                    </Text>
+                  </View>
+                  <Switch
+                    value={autoSave}
+                    onValueChange={setAutoSave}
+                    trackColor={{ false: '#3f3f46', true: '#ca8a04' }}
+                    thumbColor={autoSave ? '#facc15' : '#a1a1aa'}
+                  />
+                </View>
+
+                <View style={styles.divider} />
+
+                <View style={styles.settingRow}>
+                  <View style={styles.settingInfo}>
                     <Text style={styles.settingTitle}>Garis Bantu Grid 3x3</Text>
-                    <Text style={styles.settingDesc}>Membantu komposisi lurus dan presisi</Text>
+                    <Text style={styles.settingDesc}>
+                      Membantu komposisi lurus dan presisi
+                    </Text>
                   </View>
                   <Switch
                     value={showGrid}
@@ -1092,29 +1282,17 @@ export default function App() {
                     thumbColor={showGrid ? '#facc15' : '#a1a1aa'}
                   />
                 </View>
-
-                <View style={styles.divider} />
-
-                <View style={styles.settingRow}>
-                  <View style={styles.settingInfo}>
-                    <Text style={styles.settingTitle}>Kualitas Foto Tinggi</Text>
-                    <Text style={styles.settingDesc}>Detail maksimal dengan kompresi minimal</Text>
-                  </View>
-                  <Switch
-                    value={highQuality}
-                    onValueChange={setHighQuality}
-                    trackColor={{ false: '#3f3f46', true: '#ca8a04' }}
-                    thumbColor={highQuality ? '#facc15' : '#a1a1aa'}
-                  />
-                </View>
               </View>
 
+              {/* Kategori 3: Watermark Pojok Kiri Bawah */}
               <Text style={styles.sectionLabel}>WATERMARK POJOK KIRI BAWAH</Text>
               <View style={styles.cardGroup}>
                 <View style={styles.settingRow}>
                   <View style={styles.settingInfo}>
                     <Text style={styles.settingTitle}>Watermark Nama Custom</Text>
-                    <Text style={styles.settingDesc}>Tampilkan nama atau teks pilihan Anda</Text>
+                    <Text style={styles.settingDesc}>
+                      Tampilkan nama atau teks pilihan Anda
+                    </Text>
                   </View>
                   <Switch
                     value={enableNameWatermark}
@@ -1184,6 +1362,13 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#09090b',
   },
+  offscreenCompositor: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    opacity: 0.01,
+    zIndex: -1,
+  },
   permissionContainer: {
     flex: 1,
     backgroundColor: '#09090b',
@@ -1234,8 +1419,8 @@ const styles = StyleSheet.create({
   },
   focusBox: {
     position: 'absolute',
-    width: 56,
-    height: 56,
+    width: 52,
+    height: 52,
     borderRadius: 10,
     borderWidth: 1.5,
     borderColor: '#facc15',
@@ -1249,7 +1434,7 @@ const styles = StyleSheet.create({
   },
   countdownText: {
     color: '#fff',
-    fontSize: 72,
+    fontSize: 68,
     fontWeight: '700',
   },
   watermarkContainer: {
@@ -1279,29 +1464,29 @@ const styles = StyleSheet.create({
   },
   topBar: {
     position: 'absolute',
-    top: Platform.OS === 'android' ? (RNStatusBar.currentHeight || 24) + 10 : 52,
+    top: Platform.OS === 'android' ? (RNStatusBar.currentHeight || 24) + 8 : 50,
     left: 16,
     right: 16,
     flexDirection: 'row',
     justifyContent: 'space-between',
-    backgroundColor: 'rgba(18, 18, 22, 0.72)',
-    paddingVertical: 7,
-    paddingHorizontal: 10,
-    borderRadius: 24,
+    backgroundColor: 'rgba(18, 18, 22, 0.68)',
+    paddingVertical: 5,
+    paddingHorizontal: 8,
+    borderRadius: 22,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
+    borderColor: 'rgba(255, 255, 255, 0.08)',
   },
   topPill: {
-    paddingVertical: 5,
+    paddingVertical: 4,
     paddingHorizontal: 10,
-    borderRadius: 16,
+    borderRadius: 14,
   },
   topPillActive: {
-    backgroundColor: 'rgba(250, 204, 21, 0.18)',
+    backgroundColor: 'rgba(250, 204, 21, 0.16)',
   },
   topPillText: {
     color: '#e4e4e7',
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '600',
   },
   topPillTextActive: {
@@ -1309,64 +1494,65 @@ const styles = StyleSheet.create({
   },
   recordBadge: {
     position: 'absolute',
-    top: Platform.OS === 'android' ? (RNStatusBar.currentHeight || 24) + 62 : 104,
+    top: Platform.OS === 'android' ? (RNStatusBar.currentHeight || 24) + 52 : 94,
     alignSelf: 'center',
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: 'rgba(127, 29, 29, 0.85)',
-    paddingVertical: 5,
+    paddingVertical: 4,
     paddingHorizontal: 12,
-    borderRadius: 16,
+    borderRadius: 14,
     gap: 6,
   },
   recordDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
     backgroundColor: '#ef4444',
   },
   recordTimerText: {
     color: '#fff',
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '700',
     letterSpacing: 0.5,
   },
   toastBadge: {
     position: 'absolute',
-    top: Platform.OS === 'android' ? (RNStatusBar.currentHeight || 24) + 62 : 104,
+    top: Platform.OS === 'android' ? (RNStatusBar.currentHeight || 24) + 52 : 94,
     alignSelf: 'center',
-    backgroundColor: 'rgba(24, 24, 27, 0.85)',
-    paddingVertical: 5,
-    paddingHorizontal: 14,
-    borderRadius: 16,
+    backgroundColor: 'rgba(24, 24, 27, 0.82)',
+    paddingVertical: 4,
+    paddingHorizontal: 12,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
+    borderColor: 'rgba(255, 255, 255, 0.08)',
   },
   toastText: {
     color: '#facc15',
-    fontSize: 11.5,
+    fontSize: 11,
     fontWeight: '600',
   },
+  // Panel Bawah Ultra-Minimalis & Ringkas
   bottomDock: {
     position: 'absolute',
     bottom: 0,
     left: 0,
     right: 0,
-    paddingBottom: 28,
-    paddingTop: 10,
-    paddingHorizontal: 14,
-    backgroundColor: 'rgba(9, 9, 11, 0.82)',
+    paddingBottom: 18,
+    paddingTop: 8,
+    paddingHorizontal: 16,
+    backgroundColor: 'rgba(9, 9, 11, 0.78)',
   },
   modeSelectorRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 10,
-    gap: 10,
+    marginBottom: 6,
+    gap: 8,
   },
   modeLabel: {
     color: '#71717a',
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '700',
     letterSpacing: 1,
   },
@@ -1388,12 +1574,12 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   galleryThumb: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     backgroundColor: 'rgba(255, 255, 255, 0.1)',
-    borderWidth: 1.5,
-    borderColor: 'rgba(255, 255, 255, 0.25)',
+    borderWidth: 1.2,
+    borderColor: 'rgba(255, 255, 255, 0.24)',
     justifyContent: 'center',
     alignItems: 'center',
     overflow: 'hidden',
@@ -1403,207 +1589,197 @@ const styles = StyleSheet.create({
     height: '100%',
   },
   galleryEmptyDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
     backgroundColor: 'rgba(255, 255, 255, 0.35)',
   },
   verticalSliderCol: {
-    width: 40,
+    width: 36,
     alignItems: 'center',
     justifyContent: 'center',
   },
   sliderTopValue: {
     color: '#a1a1aa',
-    fontSize: 10.5,
+    fontSize: 9.5,
     fontWeight: '700',
-    marginBottom: 4,
+    marginBottom: 2,
   },
   sliderTopValueActive: {
     color: '#facc15',
   },
   sliderTouchArea: {
-    width: 34,
+    width: 32,
     height: SLIDER_HEIGHT,
     justifyContent: 'center',
     alignItems: 'center',
   },
   sliderTrack: {
-    width: 3,
+    width: 2.5,
     height: SLIDER_HEIGHT,
-    borderRadius: 1.5,
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    borderRadius: 1.25,
+    backgroundColor: 'rgba(255, 255, 255, 0.22)',
     justifyContent: 'flex-end',
     alignItems: 'center',
   },
-  sliderTick: {
-    position: 'absolute',
-    width: 7,
-    height: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.32)',
-  },
   sliderFill: {
-    width: 3,
-    borderRadius: 1.5,
+    width: 2.5,
+    borderRadius: 1.25,
     backgroundColor: '#facc15',
   },
   sliderThumb: {
     position: 'absolute',
-    width: 15,
-    height: 15,
-    borderRadius: 7.5,
+    width: 12,
+    height: 12,
+    borderRadius: 6,
     backgroundColor: '#fff',
     borderWidth: 2,
     borderColor: '#facc15',
   },
-  // Ikon minimalis di bawah garis Focus & Zoom
   miniIconBox: {
-    width: 18,
-    height: 18,
-    marginTop: 6,
+    width: 14,
+    height: 14,
+    marginTop: 4,
     justifyContent: 'center',
     alignItems: 'center',
   },
   focusCornerTL: {
     position: 'absolute',
-    top: 2,
-    left: 2,
-    width: 5,
-    height: 5,
-    borderTopWidth: 1.5,
-    borderLeftWidth: 1.5,
+    top: 1,
+    left: 1,
+    width: 4,
+    height: 4,
+    borderTopWidth: 1.3,
+    borderLeftWidth: 1.3,
   },
   focusCornerTR: {
     position: 'absolute',
-    top: 2,
-    right: 2,
-    width: 5,
-    height: 5,
-    borderTopWidth: 1.5,
-    borderRightWidth: 1.5,
+    top: 1,
+    right: 1,
+    width: 4,
+    height: 4,
+    borderTopWidth: 1.3,
+    borderRightWidth: 1.3,
   },
   focusCornerBL: {
     position: 'absolute',
-    bottom: 2,
-    left: 2,
-    width: 5,
-    height: 5,
-    borderBottomWidth: 1.5,
-    borderLeftWidth: 1.5,
+    bottom: 1,
+    left: 1,
+    width: 4,
+    height: 4,
+    borderBottomWidth: 1.3,
+    borderLeftWidth: 1.3,
   },
   focusCornerBR: {
     position: 'absolute',
-    bottom: 2,
-    right: 2,
-    width: 5,
-    height: 5,
-    borderBottomWidth: 1.5,
-    borderRightWidth: 1.5,
+    bottom: 1,
+    right: 1,
+    width: 4,
+    height: 4,
+    borderBottomWidth: 1.3,
+    borderRightWidth: 1.3,
   },
   focusCenterDot: {
-    width: 3,
-    height: 3,
-    borderRadius: 1.5,
+    width: 2.5,
+    height: 2.5,
+    borderRadius: 1.25,
   },
   zoomLensCircle: {
-    width: 11,
-    height: 11,
-    borderRadius: 5.5,
-    borderWidth: 1.5,
+    width: 9,
+    height: 9,
+    borderRadius: 4.5,
+    borderWidth: 1.3,
     justifyContent: 'center',
     alignItems: 'center',
     marginRight: 2,
     marginBottom: 2,
   },
   zoomPlusH: {
-    width: 5,
-    height: 1.2,
+    width: 4,
+    height: 1,
   },
   zoomPlusV: {
     position: 'absolute',
-    width: 1.2,
-    height: 5,
+    width: 1,
+    height: 4,
   },
   zoomHandle: {
     position: 'absolute',
-    bottom: 2,
-    right: 2,
-    width: 5,
-    height: 1.5,
+    bottom: 1.5,
+    right: 1.5,
+    width: 4,
+    height: 1.3,
     transform: [{ rotate: '45deg' }],
   },
   shutterSlot: {
-    width: 84,
+    width: 72,
     alignItems: 'center',
     justifyContent: 'center',
   },
   shutterOuter: {
-    width: 74,
-    height: 74,
-    borderRadius: 37,
-    borderWidth: 3.5,
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    borderWidth: 3,
     borderColor: '#fff',
     justifyContent: 'center',
     alignItems: 'center',
   },
-  shutterOuterVideo: {
-    borderColor: 'rgba(255, 255, 255, 0.85)',
-  },
   shutterInner: {
-    width: 58,
-    height: 58,
-    borderRadius: 29,
+    width: 50,
+    height: 50,
+    borderRadius: 25,
     backgroundColor: '#fff',
   },
   shutterInnerVideo: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
+    width: 46,
+    height: 46,
+    borderRadius: 23,
     backgroundColor: '#ef4444',
   },
   shutterInnerRecording: {
-    width: 26,
-    height: 26,
-    borderRadius: 6,
+    width: 22,
+    height: 22,
+    borderRadius: 5,
     backgroundColor: '#ef4444',
   },
   shutterInnerCancel: {
-    width: 28,
-    height: 28,
-    borderRadius: 7,
+    width: 24,
+    height: 24,
+    borderRadius: 6,
     backgroundColor: '#ef4444',
   },
   flipCircleBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.16)',
+    borderColor: 'rgba(255, 255, 255, 0.15)',
     justifyContent: 'center',
     alignItems: 'center',
   },
   flipIconBox: {
-    width: 20,
-    height: 20,
+    width: 18,
+    height: 18,
     justifyContent: 'center',
     alignItems: 'center',
   },
   flipArc: {
-    width: 16,
-    height: 16,
-    borderRadius: 8,
-    borderWidth: 1.6,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    borderWidth: 1.5,
     borderColor: '#e4e4e7',
     borderRightColor: 'transparent',
   },
   flipDot: {
     position: 'absolute',
     right: 2,
-    top: 4,
-    width: 4,
-    height: 4,
-    borderRadius: 2,
+    top: 3,
+    width: 3.5,
+    height: 3.5,
+    borderRadius: 1.75,
     backgroundColor: '#facc15',
   },
   previewStage: {
@@ -1629,29 +1805,29 @@ const styles = StyleSheet.create({
   previewControls: {
     flexDirection: 'row',
     justifyContent: 'space-evenly',
-    paddingVertical: 20,
+    paddingVertical: 18,
     backgroundColor: '#09090b',
   },
   primaryButton: {
     backgroundColor: '#facc15',
-    paddingVertical: 12,
-    paddingHorizontal: 24,
+    paddingVertical: 11,
+    paddingHorizontal: 22,
     borderRadius: 12,
   },
   secondaryButton: {
     backgroundColor: '#27272a',
-    paddingVertical: 12,
-    paddingHorizontal: 24,
+    paddingVertical: 11,
+    paddingHorizontal: 22,
     borderRadius: 12,
   },
   buttonTextDark: {
     color: '#09090b',
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '700',
   },
   buttonTextLight: {
     color: '#fff',
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '600',
   },
   modalBackdrop: {
@@ -1665,8 +1841,8 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 24,
     paddingHorizontal: 20,
     paddingTop: 18,
-    paddingBottom: 34,
-    maxHeight: '82%',
+    paddingBottom: 32,
+    maxHeight: '84%',
     borderTopWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.1)',
   },
@@ -1674,11 +1850,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 16,
+    marginBottom: 14,
   },
   modalTitle: {
     color: '#fff',
-    fontSize: 17,
+    fontSize: 16.5,
     fontWeight: '700',
   },
   closeBtn: {
@@ -1689,16 +1865,16 @@ const styles = StyleSheet.create({
   },
   closeBtnText: {
     color: '#09090b',
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '700',
   },
   sectionLabel: {
     color: '#71717a',
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '700',
     letterSpacing: 0.8,
-    marginTop: 10,
-    marginBottom: 8,
+    marginTop: 8,
+    marginBottom: 6,
     marginLeft: 4,
   },
   cardGroup: {
@@ -1706,13 +1882,43 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     paddingHorizontal: 14,
     paddingVertical: 4,
-    marginBottom: 14,
+    marginBottom: 12,
+  },
+  blockRow: {
+    paddingVertical: 11,
+  },
+  segmentRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 10,
+  },
+  segmentBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: '#27272a',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.06)',
+  },
+  segmentBtnActive: {
+    backgroundColor: 'rgba(250, 204, 21, 0.18)',
+    borderColor: '#facc15',
+  },
+  segmentText: {
+    color: '#a1a1aa',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  segmentTextActive: {
+    color: '#facc15',
+    fontWeight: '700',
   },
   settingRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 12,
+    paddingVertical: 11,
   },
   settingInfo: {
     flex: 1,
@@ -1720,27 +1926,27 @@ const styles = StyleSheet.create({
   },
   settingTitle: {
     color: '#f4f4f5',
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '600',
     marginBottom: 2,
   },
   settingDesc: {
     color: '#a1a1aa',
-    fontSize: 12,
+    fontSize: 11.5,
   },
   divider: {
     height: 1,
     backgroundColor: 'rgba(255, 255, 255, 0.06)',
   },
   inputWrapper: {
-    paddingBottom: 12,
+    paddingBottom: 11,
   },
   textInput: {
     backgroundColor: '#27272a',
     color: '#fff',
     borderRadius: 10,
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingVertical: 9,
     fontSize: 13,
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.08)',
@@ -1752,25 +1958,25 @@ const styles = StyleSheet.create({
     backgroundColor: '#27272a',
     borderRadius: 10,
     paddingHorizontal: 12,
-    paddingVertical: 10,
-    marginBottom: 12,
+    paddingVertical: 9,
+    marginBottom: 11,
   },
   locationPreviewText: {
     color: '#e4e4e7',
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: '400',
     flex: 1,
     paddingRight: 8,
   },
   refreshLocBtn: {
     backgroundColor: 'rgba(250, 204, 21, 0.16)',
-    paddingVertical: 6,
+    paddingVertical: 5,
     paddingHorizontal: 10,
     borderRadius: 8,
   },
   refreshLocText: {
     color: '#facc15',
-    fontSize: 11.5,
+    fontSize: 11,
     fontWeight: '600',
   },
 });

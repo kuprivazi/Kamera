@@ -5,6 +5,7 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
+    "newArchEnabled": false,
     "icon": "./assets/icon.png",
     "android": {
       "package": "com.kamera.app",
