@@ -25,8 +25,8 @@ import { captureRef } from 'react-native-view-shot';
 import { StatusBar } from 'expo-status-bar';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
-const SLIDER_HEIGHT = 168;
-const DRAG_SENSITIVITY = 230;
+const SLIDER_HEIGHT = 86;
+const DRAG_SENSITIVITY = 150;
 const SETTINGS_KEY = '@kamera_settings_v1';
 
 const toTitleCase = (str) => {
@@ -90,19 +90,19 @@ const formatMinimalLocation = (geo) => {
       .trim();
   }
 
-  if (!desaKelurahan && geo.district && geo.district !== kecamatan) {
+  if (!desaKelurahan && geo.district && geo.district.toLowerCase() !== kecamatan.toLowerCase()) {
     desaKelurahan = geo.district.replace(/\b(desa|kel\.?|kelurahan)\b/gi, '').trim();
   }
 
-  const primaryArea = gang || desaKelurahan;
-  const result = [toTitleCase(primaryArea), toTitleCase(kecamatan)]
-    .filter((item, idx, arr) => item && arr.indexOf(item) === idx)
-    .join(', ');
+  const primaryArea = toTitleCase(gang || desaKelurahan);
+  const kecFormatted = toTitleCase(kecamatan);
 
-  return result || toTitleCase(geo.city || geo.subregion || '');
+  if (primaryArea && kecFormatted && primaryArea.toLowerCase() !== kecFormatted.toLowerCase()) {
+    return `${primaryArea}, ${kecFormatted}`;
+  }
+  return primaryArea || kecFormatted || toTitleCase(geo.city || geo.subregion || '');
 };
 
-// Kurva non-linear agar rentang 1.0x - 3.0x sangat halus dan bertahap
 const sliderToCameraZoom = (sliderPos) => {
   const clamped = Math.min(1, Math.max(0, sliderPos));
   return Math.pow(clamped, 1.85);
@@ -114,7 +114,6 @@ export default function App() {
     writeOnly: true,
   });
 
-  // Kontrol kamera utama
   const [facing, setFacing] = useState('back');
   const [flash, setFlash] = useState('off');
   const [aspectRatio, setAspectRatio] = useState('4:3');
@@ -122,11 +121,9 @@ export default function App() {
   const [countdown, setCountdown] = useState(null);
   const [isCameraReady, setIsCameraReady] = useState(false);
 
-  // Posisi visual slider (0.0 - 1.0) & nilai zoom kamera (0.0 - 1.0)
   const [sliderPos, setSliderPos] = useState(0);
   const [focusPoint, setFocusPoint] = useState(null);
 
-  // Pengaturan kamera & watermark
   const [settingsVisible, setSettingsVisible] = useState(false);
   const [showGrid, setShowGrid] = useState(true);
   const [highQuality, setHighQuality] = useState(true);
@@ -136,7 +133,6 @@ export default function App() {
   const [locationText, setLocationText] = useState('');
   const [loadingLocation, setLoadingLocation] = useState(false);
 
-  // Hasil foto & pratinjau
   const [photoData, setPhotoData] = useState(null);
   const [lastSavedUri, setLastSavedUri] = useState(null);
   const [galleryPreviewUri, setGalleryPreviewUri] = useState(null);
@@ -173,9 +169,7 @@ export default function App() {
             }
           }
         }
-      } catch (e) {
-        // Abaikan jika penyimpanan belum terisi
-      }
+      } catch (e) {}
     })();
 
     return () => {
@@ -231,7 +225,6 @@ export default function App() {
     }
   };
 
-  // Gestur tarik vertikal yang stabil tanpa akumulasi eksponensial
   const zoomPanResponder = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
@@ -256,12 +249,6 @@ export default function App() {
       },
     })
   ).current;
-
-  const adjustZoomStep = (delta) => {
-    const next = Math.min(1, Math.max(0, currentSliderRef.current + delta));
-    currentSliderRef.current = next;
-    setSliderPos(next);
-  };
 
   if (!cameraPermission) {
     return <View style={styles.container} />;
@@ -313,18 +300,9 @@ export default function App() {
     if (!cameraRef.current || isCapturing) return;
     setIsCapturing(true);
     try {
-      let photo;
-      try {
-        photo = await cameraRef.current.takePictureAsync({
-          quality: highQuality ? 0.92 : 0.8,
-        });
-      } catch (firstErr) {
-        // Fallback mode cepat jika HAL kamera perangkat menolak pemrosesan penuh
-        photo = await cameraRef.current.takePictureAsync({
-          quality: 0.82,
-          skipProcessing: true,
-        });
-      }
+      const photo = await cameraRef.current.takePictureAsync({
+        quality: highQuality ? 0.92 : 0.82,
+      });
 
       if (photo && photo.uri) {
         setPhotoData({
@@ -440,7 +418,6 @@ export default function App() {
     );
   };
 
-  // Layar pratinjau hasil jepretan & simpan ke galeri
   if (photoData) {
     const imgRatio = photoData.width / photoData.height;
     return (
@@ -479,7 +456,6 @@ export default function App() {
     );
   }
 
-  // Layar lihat foto terakhir dari galeri mini
   if (galleryPreviewUri) {
     return (
       <SafeAreaView style={styles.container}>
@@ -531,7 +507,7 @@ export default function App() {
               pointerEvents="none"
               style={[
                 styles.focusBox,
-                { left: focusPoint.x - 32, top: focusPoint.y - 32 },
+                { left: focusPoint.x - 28, top: focusPoint.y - 28 },
               ]}
             />
           )}
@@ -546,10 +522,10 @@ export default function App() {
         </View>
       </View>
 
-      {/* Bar Kontrol Atas */}
+      {/* Bar Kontrol Atas Ultra-Minimalis */}
       <View style={styles.topBar}>
         <TouchableOpacity
-          style={[styles.topPill, flash !== 'off' && styles.topPillActive]}
+          style={styles.topPill}
           onPress={toggleFlash}
         >
           <Text style={[styles.topPillText, flash !== 'off' && styles.topPillTextActive]}>
@@ -562,7 +538,7 @@ export default function App() {
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={[styles.topPill, timerSeconds > 0 && styles.topPillActive]}
+          style={styles.topPill}
           onPress={toggleTimer}
         >
           <Text style={[styles.topPillText, timerSeconds > 0 && styles.topPillTextActive]}>
@@ -571,7 +547,7 @@ export default function App() {
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={[styles.topPill, hasActiveWatermark && styles.topPillActive]}
+          style={styles.topPill}
           onPress={() => setSettingsVisible(true)}
         >
           <Text style={[styles.topPillText, hasActiveWatermark && styles.topPillTextActive]}>
@@ -580,9 +556,10 @@ export default function App() {
         </TouchableOpacity>
       </View>
 
-      {/* Dock Bawah + Slider Zoom Vertikal Halus */}
+      {/* Dock Bawah Ringkas + Garis Zoom Vertikal Pendek Minimalis */}
       <View style={styles.bottomDock}>
         <View style={styles.shutterRow}>
+          {/* Kiri: Pratinjau Galeri Mini */}
           <View style={styles.sideSlot}>
             <TouchableOpacity
               style={styles.galleryThumb}
@@ -597,6 +574,7 @@ export default function App() {
             </TouchableOpacity>
           </View>
 
+          {/* Tengah: Tombol Shutter Minimalis */}
           <TouchableOpacity
             style={[styles.shutterOuter, !isCameraReady && { opacity: 0.6 }]}
             activeOpacity={0.8}
@@ -611,9 +589,9 @@ export default function App() {
             />
           </TouchableOpacity>
 
+          {/* Kanan: Garis Zoom Vertikal Pendek + Tombol Balik Kamera Minimalis */}
           <View style={styles.rightCluster}>
-            {/* Garis Zoom Vertikal Halus di Samping Shutter */}
-            <View style={styles.zoomContainer}>
+            <View style={styles.zoomMinimalGroup}>
               <TouchableOpacity
                 onPress={() => {
                   currentSliderRef.current = 0;
@@ -624,46 +602,25 @@ export default function App() {
                 <Text style={styles.zoomLabel}>{displayZoom}x</Text>
               </TouchableOpacity>
 
-              <TouchableOpacity
-                style={styles.zoomStepBtn}
-                onPress={() => adjustZoomStep(0.08)}
-                hitSlop={{ top: 6, bottom: 4, left: 10, right: 10 }}
-              >
-                <Text style={styles.zoomStepText}>+</Text>
-              </TouchableOpacity>
-
               <View
                 style={styles.zoomTrackTouchArea}
                 {...zoomPanResponder.panHandlers}
               >
                 <View style={styles.zoomTrack}>
-                  {/* Titik skala bertahap */}
-                  <View style={[styles.zoomTick, { bottom: '25%' }]} />
-                  <View style={[styles.zoomTick, { bottom: '50%' }]} />
-                  <View style={[styles.zoomTick, { bottom: '75%' }]} />
-
                   <View
                     style={[
                       styles.zoomFill,
-                      { height: `${Math.max(4, sliderPos * 100)}%` },
+                      { height: `${sliderPos * 100}%` },
                     ]}
                   />
                   <View
                     style={[
                       styles.zoomThumb,
-                      { bottom: `${sliderPos * 88}%` },
+                      { bottom: `${sliderPos * 85}%` },
                     ]}
                   />
                 </View>
               </View>
-
-              <TouchableOpacity
-                style={styles.zoomStepBtn}
-                onPress={() => adjustZoomStep(-0.08)}
-                hitSlop={{ top: 4, bottom: 6, left: 10, right: 10 }}
-              >
-                <Text style={styles.zoomStepText}>−</Text>
-              </TouchableOpacity>
             </View>
 
             <TouchableOpacity style={styles.flipButton} onPress={toggleFacing}>
@@ -813,15 +770,15 @@ const styles = StyleSheet.create({
   },
   permissionTitle: {
     color: '#fff',
-    fontSize: 20,
-    fontWeight: '700',
+    fontSize: 19,
+    fontWeight: '600',
     marginBottom: 8,
   },
   permissionText: {
     color: '#a1a1aa',
-    fontSize: 15,
+    fontSize: 14,
     textAlign: 'center',
-    marginBottom: 24,
+    marginBottom: 22,
   },
   viewfinderWrapper: {
     flex: 1,
@@ -843,23 +800,23 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     height: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.22)',
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
   },
   gridLineV: {
     position: 'absolute',
     top: 0,
     bottom: 0,
     width: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.22)',
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
   },
   focusBox: {
     position: 'absolute',
-    width: 64,
-    height: 64,
-    borderRadius: 12,
-    borderWidth: 1.5,
+    width: 56,
+    height: 56,
+    borderRadius: 10,
+    borderWidth: 1.2,
     borderColor: '#facc15',
-    backgroundColor: 'rgba(250, 204, 21, 0.08)',
+    backgroundColor: 'rgba(250, 204, 21, 0.06)',
   },
   countdownOverlay: {
     ...StyleSheet.absoluteFillObject,
@@ -869,29 +826,29 @@ const styles = StyleSheet.create({
   },
   countdownText: {
     color: '#fff',
-    fontSize: 72,
-    fontWeight: '700',
+    fontSize: 64,
+    fontWeight: '300',
   },
   watermarkContainer: {
     position: 'absolute',
     left: 16,
-    bottom: 16,
+    bottom: 14,
     right: 16,
   },
   watermarkNameText: {
-    color: 'rgba(255, 255, 255, 0.95)',
-    fontSize: 13,
-    fontWeight: '500',
+    color: 'rgba(255, 255, 255, 0.94)',
+    fontSize: 12.5,
+    fontWeight: '400',
     letterSpacing: 0.3,
     textShadowColor: 'rgba(0, 0, 0, 0.65)',
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 3,
-    marginBottom: 2,
+    marginBottom: 1,
   },
   watermarkLocationText: {
-    color: 'rgba(255, 255, 255, 0.88)',
-    fontSize: 11.5,
-    fontWeight: '400',
+    color: 'rgba(255, 255, 255, 0.86)',
+    fontSize: 11,
+    fontWeight: '300',
     letterSpacing: 0.2,
     textShadowColor: 'rgba(0, 0, 0, 0.65)',
     textShadowOffset: { width: 0, height: 1 },
@@ -899,30 +856,28 @@ const styles = StyleSheet.create({
   },
   topBar: {
     position: 'absolute',
-    top: Platform.OS === 'android' ? (RNStatusBar.currentHeight || 24) + 10 : 52,
-    left: 16,
-    right: 16,
+    top: Platform.OS === 'android' ? (RNStatusBar.currentHeight || 24) + 8 : 50,
+    left: 18,
+    right: 18,
     flexDirection: 'row',
     justifyContent: 'space-between',
-    backgroundColor: 'rgba(18, 18, 22, 0.72)',
-    paddingVertical: 8,
+    alignItems: 'center',
+    backgroundColor: 'rgba(18, 18, 22, 0.62)',
+    paddingVertical: 5,
     paddingHorizontal: 10,
-    borderRadius: 24,
+    borderRadius: 20,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
+    borderColor: 'rgba(255, 255, 255, 0.08)',
   },
   topPill: {
-    paddingVertical: 6,
-    paddingHorizontal: 11,
-    borderRadius: 16,
-  },
-  topPillActive: {
-    backgroundColor: 'rgba(250, 204, 21, 0.18)',
+    paddingVertical: 4,
+    paddingHorizontal: 9,
+    borderRadius: 12,
   },
   topPillText: {
-    color: '#e4e4e7',
-    fontSize: 12,
-    fontWeight: '600',
+    color: 'rgba(255, 255, 255, 0.82)',
+    fontSize: 11,
+    fontWeight: '500',
   },
   topPillTextActive: {
     color: '#facc15',
@@ -932,10 +887,10 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    paddingBottom: 32,
-    paddingTop: 14,
-    paddingHorizontal: 20,
-    backgroundColor: 'rgba(9, 9, 11, 0.78)',
+    paddingBottom: 28,
+    paddingTop: 10,
+    paddingHorizontal: 22,
+    backgroundColor: 'rgba(9, 9, 11, 0.72)',
   },
   shutterRow: {
     flexDirection: 'row',
@@ -943,16 +898,16 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   sideSlot: {
-    width: 96,
+    width: 88,
     alignItems: 'flex-start',
   },
   galleryThumb: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
-    borderWidth: 1.5,
-    borderColor: 'rgba(255, 255, 255, 0.28)',
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.22)',
     justifyContent: 'center',
     alignItems: 'center',
     overflow: 'hidden',
@@ -962,107 +917,86 @@ const styles = StyleSheet.create({
     height: '100%',
   },
   galleryEmptyDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: 'rgba(255, 255, 255, 0.35)',
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: 'rgba(255, 255, 255, 0.3)',
   },
   shutterOuter: {
-    width: 78,
-    height: 78,
-    borderRadius: 39,
-    borderWidth: 4,
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    borderWidth: 3,
     borderColor: '#fff',
     justifyContent: 'center',
     alignItems: 'center',
   },
   shutterInner: {
-    width: 62,
-    height: 62,
-    borderRadius: 31,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
     backgroundColor: '#fff',
   },
   shutterInnerCancel: {
-    width: 30,
-    height: 30,
-    borderRadius: 8,
+    width: 26,
+    height: 26,
+    borderRadius: 6,
     backgroundColor: '#ef4444',
   },
   rightCluster: {
-    width: 114,
+    width: 96,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'flex-end',
-    gap: 10,
+    gap: 12,
   },
-  zoomContainer: {
+  zoomMinimalGroup: {
     alignItems: 'center',
-    backgroundColor: 'rgba(24, 24, 27, 0.88)',
-    paddingVertical: 6,
-    paddingHorizontal: 8,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
   },
   zoomLabel: {
     color: '#facc15',
-    fontSize: 11,
-    fontWeight: '700',
-    marginBottom: 2,
-  },
-  zoomStepBtn: {
-    paddingVertical: 2,
-    paddingHorizontal: 8,
-  },
-  zoomStepText: {
-    color: '#a1a1aa',
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: 10,
+    fontWeight: '600',
+    marginBottom: 4,
   },
   zoomTrackTouchArea: {
-    width: 32,
+    width: 24,
     height: SLIDER_HEIGHT,
     justifyContent: 'center',
     alignItems: 'center',
   },
   zoomTrack: {
-    width: 4,
+    width: 3,
     height: SLIDER_HEIGHT,
-    borderRadius: 2,
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    borderRadius: 1.5,
+    backgroundColor: 'rgba(255, 255, 255, 0.22)',
     justifyContent: 'flex-end',
     alignItems: 'center',
   },
-  zoomTick: {
-    position: 'absolute',
-    width: 8,
-    height: 1.5,
-    backgroundColor: 'rgba(255, 255, 255, 0.35)',
-  },
   zoomFill: {
-    width: 4,
-    borderRadius: 2,
+    width: 3,
+    borderRadius: 1.5,
     backgroundColor: '#facc15',
   },
   zoomThumb: {
     position: 'absolute',
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    backgroundColor: '#fff',
-    borderWidth: 2.5,
-    borderColor: '#facc15',
+    width: 13,
+    height: 13,
+    borderRadius: 6.5,
+    backgroundColor: '#facc15',
+    borderWidth: 1.5,
+    borderColor: '#fff',
   },
   flipButton: {
-    backgroundColor: 'rgba(255, 255, 255, 0.14)',
-    paddingVertical: 10,
-    paddingHorizontal: 10,
-    borderRadius: 18,
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    paddingVertical: 7,
+    paddingHorizontal: 9,
+    borderRadius: 14,
   },
   flipText: {
-    color: '#fff',
-    fontSize: 11,
-    fontWeight: '600',
+    color: 'rgba(255, 255, 255, 0.88)',
+    fontSize: 10.5,
+    fontWeight: '500',
   },
   previewStage: {
     flex: 1,
@@ -1087,30 +1021,30 @@ const styles = StyleSheet.create({
   previewControls: {
     flexDirection: 'row',
     justifyContent: 'space-evenly',
-    paddingVertical: 20,
+    paddingVertical: 18,
     backgroundColor: '#09090b',
   },
   primaryButton: {
     backgroundColor: '#facc15',
-    paddingVertical: 12,
-    paddingHorizontal: 24,
+    paddingVertical: 11,
+    paddingHorizontal: 22,
     borderRadius: 12,
   },
   secondaryButton: {
     backgroundColor: '#27272a',
-    paddingVertical: 12,
-    paddingHorizontal: 24,
+    paddingVertical: 11,
+    paddingHorizontal: 22,
     borderRadius: 12,
   },
   buttonTextDark: {
     color: '#09090b',
-    fontSize: 14,
-    fontWeight: '700',
+    fontSize: 13.5,
+    fontWeight: '600',
   },
   buttonTextLight: {
     color: '#fff',
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: 13.5,
+    fontWeight: '500',
   },
   modalBackdrop: {
     flex: 1,
@@ -1136,8 +1070,8 @@ const styles = StyleSheet.create({
   },
   modalTitle: {
     color: '#fff',
-    fontSize: 17,
-    fontWeight: '700',
+    fontSize: 16,
+    fontWeight: '600',
   },
   closeBtn: {
     backgroundColor: '#facc15',
@@ -1147,13 +1081,13 @@ const styles = StyleSheet.create({
   },
   closeBtnText: {
     color: '#09090b',
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: 12.5,
+    fontWeight: '600',
   },
   sectionLabel: {
     color: '#71717a',
-    fontSize: 11,
-    fontWeight: '700',
+    fontSize: 10.5,
+    fontWeight: '600',
     letterSpacing: 0.8,
     marginTop: 10,
     marginBottom: 8,
@@ -1178,13 +1112,13 @@ const styles = StyleSheet.create({
   },
   settingTitle: {
     color: '#f4f4f5',
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: 13.5,
+    fontWeight: '500',
     marginBottom: 2,
   },
   settingDesc: {
     color: '#a1a1aa',
-    fontSize: 12,
+    fontSize: 11.5,
   },
   divider: {
     height: 1,
@@ -1198,7 +1132,7 @@ const styles = StyleSheet.create({
     color: '#fff',
     borderRadius: 10,
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingVertical: 9,
     fontSize: 13,
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.08)',
@@ -1210,25 +1144,25 @@ const styles = StyleSheet.create({
     backgroundColor: '#27272a',
     borderRadius: 10,
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingVertical: 9,
     marginBottom: 12,
   },
   locationPreviewText: {
     color: '#e4e4e7',
-    fontSize: 12.5,
-    fontWeight: '400',
+    fontSize: 12,
+    fontWeight: '300',
     flex: 1,
     paddingRight: 8,
   },
   refreshLocBtn: {
     backgroundColor: 'rgba(250, 204, 21, 0.16)',
-    paddingVertical: 6,
+    paddingVertical: 5,
     paddingHorizontal: 10,
     borderRadius: 8,
   },
   refreshLocText: {
     color: '#facc15',
-    fontSize: 11.5,
-    fontWeight: '600',
+    fontSize: 11,
+    fontWeight: '500',
   },
 });
